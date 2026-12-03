@@ -23,9 +23,14 @@
   </header>
 
   <main id="layout">
-    <section id="stage">
-      <canvas id="sim"></canvas>
-      <div id="diag" hidden></div>
+    <section id="left">
+      <section id="stage">
+        <canvas id="sim"></canvas>
+        <div id="diag" hidden></div>
+      </section>
+      <section id="timing">
+        <canvas id="timing-canvas"></canvas>
+      </section>
     </section>
 
     <aside id="panel">
@@ -36,7 +41,7 @@
       </div>
 
       <div class="card">
-        <h2>Microphone Arrival Times</h2>
+        <h2>Microphone Arrival Times <small id="arrival-note"></small></h2>
         <div class="row"><span>Mic 1 <small id="m1-pos"></small></span><span id="t1" class="val waiting">&mdash;</span></div>
         <div class="row"><span>Mic 2 <small id="m2-pos"></small></span><span id="t2" class="val waiting">&mdash;</span></div>
         <div class="row"><span>Mic 3 <small id="m3-pos"></small></span><span id="t3" class="val waiting">&mdash;</span></div>
@@ -55,6 +60,7 @@
         <div class="row"><span>X</span><span id="est-x" class="val waiting">&mdash;</span></div>
         <div class="row"><span>Y</span><span id="est-y" class="val waiting">&mdash;</span></div>
         <div class="row row-big"><span>Localization Error</span><span id="est-err" class="val waiting">&mdash;</span></div>
+        <div class="row row-spec"><span>Design goal &plusmn;3 mm</span><span id="spec-status" class="spec waiting">&mdash;</span></div>
       </div>
 
       <div class="card">
@@ -71,11 +77,14 @@
 
   <footer id="controls">
     <span class="ctl"><kbd class="round">L</kbd> Aim</span>
-    <span class="ctl"><kbd class="round">A</kbd> or <kbd>RT</kbd> Fire</span>
+    <span class="ctl"><kbd class="round xbox-a">A</kbd> or <kbd>RT</kbd> Fire</span>
     <span class="ctl"><kbd>D-pad</kbd> Fine aim</span>
-    <span class="ctl"><kbd class="round">B</kbd> Clear</span>
+    <span class="ctl"><kbd class="round xbox-b">B</kbd> Clear</span>
+    <span class="ctl"><kbd class="round xbox-x">X</kbd> Hardware timing</span>
+    <span class="ctl"><kbd>LB</kbd> Jitter</span>
+    <span class="ctl"><kbd class="round xbox-y">Y</kbd> Sensitivity map</span>
     <span class="sep"></span>
-    <span class="ctl alt">Mouse: click to fire &middot; Keyboard: arrows + Space &middot; <kbd>F</kbd> full screen</span>
+    <span class="ctl alt">Mouse &amp; keyboard also work &middot; <kbd>F</kbd> full screen</span>
   </footer>
 
   <script src="tdoa.js"></script>

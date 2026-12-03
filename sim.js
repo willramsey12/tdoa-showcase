@@ -10,6 +10,10 @@ const AIM_SPEED = 0.9;         // crosshair speed at full stick (m per second)
 const FINE_SPEED = 0.10;       // crosshair speed with the D-pad / arrow keys (m/s)
 const SHOW_HYPERBOLAS = true;  // draw the TDoA curves after each shot
 const RUMBLE = true;           // vibrate the controller on fire / solution
+const JITTER_LEVELS_US = [0, 0.5, 1, 2, 5, 10];  // LB cycles through these (hardware timing mode)
+const DEFAULT_JITTER_INDEX = 2;                  // start at 1 us
+const SPEC_M = 0.003;                            // design goal: +/- 3 mm
+const MARGIN_SCALE_US = [1, 6];                  // heatmap color range (us)
 
 // Poster colors
 const COLOR = {
@@ -27,6 +31,13 @@ const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, UP: 12, DOWN: 
 
 // ---------------- simulation state ----------------
 let shot = null;                         // true impact {x, y}
+let trueTimes = null;                    // exact arrival times for this shot
+let measTimes = null;                    // the same times as the hardware would measure them
+let hwMode = false;                      // X: use measured (timer + jitter) times
+let jitterIdx = DEFAULT_JITTER_INDEX;    // LB: which jitter level
+let heatmapOn = false;                   // Y: sensitivity heatmap
+let heatCanvas = null;                   // pre-rendered heatmap image
+let timingOn = true;                     // T: timing diagram strip
 let estimate = null;                     // TDoA solution {x, y}
 let hitTimes = MICS.map(() => null);     // sim time when the shock wave reached each mic
 let hitFlash = MICS.map(() => null);     // real time of the hit (for the flash ring)
@@ -58,16 +69,20 @@ function resize() {
   canvas.style.width = L.w + 'px';
   canvas.style.height = L.h + 'px';
 
-  const base = Math.min(L.w, L.h);
-  L.ml = base * 0.10; L.mr = base * 0.05; L.mt = base * 0.05; L.mb = base * 0.09; // margins
+  // text size follows the page's base font (1.7% of screen height), not the map size
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 18;
+  L.font = rem * 1.05;
+  L.u = Math.max(0.75, rem / 18.36);                  // line-width unit: 1 at 1080p, 2 at 4K
+  L.ml = L.font * 4.4; L.mr = L.font * 1.6; L.mt = L.font * 1.3; L.mb = L.font * 3.6; // margins
   L.scale = Math.min((L.w - L.ml - L.mr) / FRAME_W, (L.h - L.mt - L.mb) / FRAME_H); // px per meter
   const plotW = L.scale * FRAME_W, plotH = L.scale * FRAME_H;
   L.ox = L.ml + (L.w - L.ml - L.mr - plotW) / 2;        // pixel x of (0, 0)
   L.oy = L.mt + (L.h - L.mt - L.mb - plotH) / 2 + plotH; // pixel y of (0, 0)
-  L.font = Math.max(12, base * 0.024);
   L.micR = Math.max(9, L.scale * 0.024);               // microphone dot radius
 }
 window.addEventListener('resize', resize);
+new ResizeObserver(() => resize()).observe(document.getElementById('stage'));
+new ResizeObserver(() => resizeTiming()).observe(document.getElementById('timing'));
 
 const toPx = x => L.ox + x * L.scale;
 const toPy = y => L.oy - y * L.scale;
@@ -79,6 +94,8 @@ const snap = (v, step) => Math.round(v / step) * step;
 // ---------------- firing / clearing ----------------
 function fireAt(x, y) {
   shot = { x: clamp(snap(x, 1e-6), 0, FRAME_W), y: clamp(snap(y, 1e-6), 0, FRAME_H) };
+  trueTimes = arrivalTimes(shot.x, shot.y);
+  measTimes = measureTimes(trueTimes, jitterSigma());
   estimate = null;
   hyperbolas = null;
   hitTimes = MICS.map(() => null);
@@ -91,7 +108,7 @@ function fireAt(x, y) {
 }
 
 function clearSim() {
-  shot = null; estimate = null; hyperbolas = null; running = false;
+  shot = null; trueTimes = null; measTimes = null; estimate = null; hyperbolas = null; running = false;
   hitTimes = MICS.map(() => null);
   hitFlash = MICS.map(() => null);
   updatePanel();
@@ -113,8 +130,7 @@ function stepSim(now) {
   const allHit = hitTimes.every(t => t !== null);
   if (changed) {
     if (allHit && !estimate) {
-      estimate = localize(hitTimes);          // <-- the TDoA solve (tdoa.js)
-      if (SHOW_HYPERBOLAS) hyperbolas = computeHyperbolas(hitTimes);
+      solve();
       rumble(140, 0.5, 0.8, 0);               // lighter pulse when the solution appears
     }
     updatePanel();
@@ -125,6 +141,115 @@ function stepSim(now) {
     distM(shot.x, shot.y, 0, 0), distM(shot.x, shot.y, FRAME_W, 0),
     distM(shot.x, shot.y, 0, FRAME_H), distM(shot.x, shot.y, FRAME_W, FRAME_H));
   if (allHit && radius > farthest + 0.05) running = false;
+}
+
+// times the localizer sees: exact, or as the hardware would measure them
+const jitterSigma = () => JITTER_LEVELS_US[jitterIdx] * 1e-6;
+const usedTimes = () => (hwMode ? measTimes : trueTimes);
+
+// run the TDoA solve on the current shot (also re-run when a mode changes)
+function solve() {
+  if (!shot || !hitTimes.every(t => t !== null)) return;
+  estimate = localize(usedTimes());           // <-- the TDoA solve (tdoa.js)
+  hyperbolas = SHOW_HYPERBOLAS ? computeHyperbolas(usedTimes()) : null;
+  updatePanel();
+}
+
+function toggleHardware() { hwMode = !hwMode; solve(); updatePanel(); }
+function cycleJitter() {
+  if (!hwMode) { hwMode = true; } else { jitterIdx = (jitterIdx + 1) % JITTER_LEVELS_US.length; }
+  if (trueTimes) measTimes = measureTimes(trueTimes, jitterSigma());
+  solve(); updatePanel();
+}
+function toggleHeatmap() { heatmapOn = !heatmapOn; }
+function toggleTiming() {
+  timingOn = !timingOn;
+  document.getElementById('left').classList.toggle('no-timing', !timingOn);
+}
+
+// ---------------- sensitivity heatmap ----------------
+// Timing margin (tdoa.js) on a 120 x 120 grid, colored once and cached.
+function buildHeatmap() {
+  const N = 120;
+  const c = document.createElement('canvas');
+  c.width = N; c.height = N;
+  const g = c.getContext('2d');
+  const img = g.createImageData(N, N);
+  const lo = MARGIN_SCALE_US[0], hi = MARGIN_SCALE_US[1];
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const x = (i + 0.5) / N * FRAME_W, y = FRAME_H - (j + 0.5) / N * FRAME_H;
+      const m = timingMargin(x, y, SPEC_M);
+      const [r, gg, b, a] = marginColor(clamp((m - lo) / (hi - lo), 0, 1));
+      const k = (j * N + i) * 4;
+      img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = a;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+// Same color scale as the poster's MATLAB sensitivity plots ("parula"):
+// t = 0 (small margin, sensitive) -> dark blue ... t = 1 (large margin) -> yellow
+const PARULA = [
+  [62, 38, 168], [72, 82, 244], [46, 135, 247], [18, 177, 214],
+  [55, 200, 151], [171, 199, 57], [254, 195, 56], [249, 251, 21],
+];
+const HEAT_ALPHA = 0.6;   // see-through enough to keep the target visible
+function marginColor(t) {
+  const f = clamp(t, 0, 1) * (PARULA.length - 1);
+  const i = Math.min(PARULA.length - 2, Math.floor(f)), w = f - i;
+  const rgb = PARULA[i].map((v, k) => Math.round(v + (PARULA[i + 1][k] - v) * w));
+  return [...rgb, Math.round(255 * HEAT_ALPHA)];
+}
+
+function drawHeatmap() {
+  if (!heatCanvas) heatCanvas = buildHeatmap();
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(heatCanvas, toPx(0), toPy(FRAME_H), FRAME_W * L.scale, FRAME_H * L.scale);
+  ctx.restore();
+}
+
+// color bar, bottom-center of the plot (below the target)
+function drawHeatLegend() {
+  const w = 0.62 * L.scale, h = L.font * 0.6;
+  const x = toPx(FRAME_W / 2) - w / 2, y = toPy(0.075);
+  const pad = L.font * 0.6;
+  const title = 'Timing margin before a \u00b13 mm miss (\u00b5s)';
+  ctx.save();
+  ctx.font = `700 ${L.font * 0.72}px ${FONT}`;
+  const boxW = Math.max(w, ctx.measureText(title).width) + pad * 2;
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.strokeStyle = '#E3E7EE'; ctx.lineWidth = 1 * L.u;
+  ctx.beginPath(); ctx.roundRect(x + w / 2 - boxW / 2, y - L.font * 1.75, boxW, L.font * 3.35, 6 * L.u); ctx.fill(); ctx.stroke();
+  const grad = ctx.createLinearGradient(x, 0, x + w, 0);
+  for (let k = 0; k <= 10; k++) {
+    const [r, g, b] = marginColor(k / 10);
+    grad.addColorStop(k / 10, `rgb(${r},${g},${b})`);
+  }
+  ctx.fillStyle = grad; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = COLOR.slate;
+  ctx.font = `700 ${L.font * 0.72}px ${FONT}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillText(title, x + w / 2, y - L.font * 0.3);
+  ctx.font = `${L.font * 0.68}px ${FONT}`;
+  ctx.textBaseline = 'top';
+  const [lo, hi] = MARGIN_SCALE_US;
+  for (let v = lo; v <= hi; v++) ctx.fillText((v === lo ? '\u2264' : v === hi ? '\u2265' : '') + v, x + (v - lo) / (hi - lo) * w, y + h + 2 * L.u);
+  ctx.restore();
+}
+
+// small badge under the time readout when hardware timing is on
+function drawHwBadge() {
+  if (!hwMode) return;
+  const text = `HARDWARE TIMING  \u00b7  0.5 \u00b5s timer  \u00b7  \u03c3 ${JITTER_LEVELS_US[jitterIdx]} \u00b5s jitter`;
+  ctx.font = `700 ${L.font * 0.72}px ${FONT}`;
+  const w = ctx.measureText(text).width;
+  const x = toPx(0) + L.font * 3.6, y = toPy(FRAME_H) + L.font * (shot ? 2.75 : 0.9);
+  ctx.fillStyle = COLOR.accent;
+  ctx.beginPath(); ctx.roundRect(x - 10 * L.u, y - 4 * L.u, w + 20 * L.u, L.font * 1.3, 6 * L.u); ctx.fill();
+  ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText(text, x, y);
 }
 
 // ---------------- TDoA hyperbolas (marching squares) ----------------
@@ -171,14 +296,18 @@ function draw(now) {
 
   drawGrid();
   drawTarget();
+  if (heatmapOn) drawHeatmap();
   if (hyperbolas) drawHyperbolas();
   if (running && shot) drawWave();
   drawFrame();
   drawMics(now);
   if (estimate) drawEstimate();
   if (shot) drawShot();
+  if (heatmapOn) drawHeatLegend();
   if (padConnected || mouseInside || keyAiming) drawCrosshair();
   drawReadout();
+  drawHwBadge();
+  if (timingOn) drawTiming();
 }
 
 function drawGrid() {
@@ -186,7 +315,7 @@ function drawGrid() {
   ctx.fillStyle = COLOR.plotBg;
   ctx.fillRect(x0, y1, x1 - x0, y0 - y1);
 
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1 * L.u;
   const minor = 0.1, major = 0.4;
   const isMajor = v => Math.abs(v / major - Math.round(v / major)) < 1e-6;
   for (let k = 0; k * minor <= FRAME_W + 1e-9; k++) {
@@ -239,11 +368,11 @@ function drawTarget() {
   ctx.save();
 
   // paper sheet
-  ctx.shadowColor = 'rgba(31,42,68,0.18)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2;
+  ctx.shadowColor = 'rgba(31,42,68,0.18)'; ctx.shadowBlur = 10 * L.u; ctx.shadowOffsetY = 2 * L.u;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(PX(0), PY(0), SU(1), SV(1));
   ctx.shadowColor = 'transparent';
-  ctx.strokeStyle = '#CDD3DD'; ctx.lineWidth = 1;
+  ctx.strokeStyle = '#CDD3DD'; ctx.lineWidth = 1 * L.u;
   ctx.strokeRect(PX(0), PY(0), SU(1), SV(1));
 
   // silhouette outline: right half, top-center -> bottom-center (du = offset from center)
@@ -265,7 +394,7 @@ function drawTarget() {
     ctx.lineTo(PX(0.5 - s * 0.004), PY(0.915)); ctx.lineTo(PX(0.5 - s * 0.004), PY(0.165)); // overlap center
     ctx.closePath(); ctx.fill();
   }
-  ctx.strokeStyle = TGT.outline; ctx.lineWidth = 1.5;
+  ctx.strokeStyle = TGT.outline; ctx.lineWidth = 1.5 * L.u;
   for (const s of [1, -1]) { ctx.beginPath(); half(s); ctx.stroke(); }
 
   // rounded oval helper (center + half sizes in paper units)
@@ -286,7 +415,7 @@ function drawTarget() {
   const hc = 0.287;
   ctx.beginPath(); ctx.ellipse(PX(0.5), PY(hc), SU(0.118), SV(0.098), 0, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF'; ctx.fill();
-  ctx.lineWidth = 1; ctx.strokeStyle = TGT.ringOnWhite;
+  ctx.lineWidth = 1 * L.u; ctx.strokeStyle = TGT.ringOnWhite;
   ctx.beginPath(); ctx.ellipse(PX(0.5), PY(hc), SU(0.083), SV(0.074), 0, 0, Math.PI * 2); ctx.stroke();
   ctx.beginPath(); ctx.ellipse(PX(0.5), PY(hc), SU(0.052), SV(0.050), 0, 0, Math.PI * 2); ctx.stroke();
   ctx.beginPath(); ctx.ellipse(PX(0.5), PY(hc), SU(0.036), SV(0.030), 0, 0, Math.PI * 2);
@@ -299,11 +428,11 @@ function drawTarget() {
 
   // body scoring zones
   const bc = 0.685;
-  ctx.lineWidth = 1.5; ctx.strokeStyle = TGT.ringOnTan;
+  ctx.lineWidth = 1.5 * L.u; ctx.strokeStyle = TGT.ringOnTan;
   oval(0.5, bc, 0.266, 0.215); ctx.stroke();
   oval(0.5, bc, 0.213, 0.180); ctx.stroke();
   oval(0.5, bc, 0.156, 0.130); ctx.fillStyle = '#FFFFFF'; ctx.fill();
-  ctx.lineWidth = 1; ctx.strokeStyle = TGT.ringOnWhite;
+  ctx.lineWidth = 1 * L.u; ctx.strokeStyle = TGT.ringOnWhite;
   oval(0.5, bc, 0.114, 0.095); ctx.stroke();
   oval(0.5, bc, 0.069, 0.060); ctx.stroke();
   for (const s of [-1, 1]) {
@@ -318,7 +447,7 @@ function drawTarget() {
     const cx = PX(cu), cy = PY(0.875), r = SU(0.10);
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = '#FFFFFF'; ctx.fill();
-    ctx.lineWidth = 1; ctx.strokeStyle = TGT.ringOnWhite; ctx.stroke();
+    ctx.lineWidth = 1 * L.u; ctx.strokeStyle = TGT.ringOnWhite; ctx.stroke();
     ctx.beginPath(); ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath();
     for (let k = 0; k < 8; k++) {
@@ -334,7 +463,13 @@ function drawTarget() {
 
 function drawHyperbolas() {
   ctx.save();
-  ctx.lineWidth = 2;
+  if (heatmapOn) {   // white underlay so the curves stay visible over the dark blue
+    ctx.lineWidth = 4.5 * L.u; ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath();
+    hyperbolas.forEach(h => h.segs.forEach(([p, q]) => { ctx.moveTo(toPx(p[0]), toPy(p[1])); ctx.lineTo(toPx(q[0]), toPy(q[1])); }));
+    ctx.stroke();
+  }
+  ctx.lineWidth = 2 * L.u;
   ctx.globalAlpha = 0.55;
   ctx.strokeStyle = COLOR.navy;
   ctx.beginPath();
@@ -354,14 +489,14 @@ function drawWave() {
   const cx = toPx(shot.x), cy = toPy(shot.y);
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(200,68,42,0.06)'; ctx.fill();
-  ctx.strokeStyle = COLOR.accent; ctx.lineWidth = 3; ctx.stroke();
+  ctx.strokeStyle = COLOR.accent; ctx.lineWidth = 3 * L.u; ctx.stroke();
   ctx.restore();
 }
 
 // text with a white halo so it stays readable over the grid and target
 function haloText(str, x, y) {
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 5 * L.u; ctx.strokeStyle = 'rgba(255,255,255,0.95)';
   ctx.strokeText(str, x, y);
   ctx.fillText(str, x, y);
 }
@@ -376,7 +511,7 @@ function drawMics(now) {
       const age = (now - hitFlash[i]) / 600;
       if (age < 1) {
         ctx.beginPath(); ctx.arc(x, y, R + age * R * 2.5, 0, Math.PI * 2);
-        ctx.strokeStyle = COLOR.accent; ctx.globalAlpha = 1 - age; ctx.lineWidth = 3; ctx.stroke();
+        ctx.strokeStyle = COLOR.accent; ctx.globalAlpha = 1 - age; ctx.lineWidth = 3 * L.u; ctx.stroke();
         ctx.globalAlpha = 1;
       }
     }
@@ -384,7 +519,7 @@ function drawMics(now) {
     ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
     ctx.fillStyle = hitTimes[i] !== null ? COLOR.navy : '#FFFFFF';
     ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = COLOR.navy; ctx.stroke();
+    ctx.lineWidth = 3 * L.u; ctx.strokeStyle = COLOR.navy; ctx.stroke();
 
     // label sits inside the frame, toward the center
     const dx = m.x < FRAME_W / 2 ? 1 : -1;
@@ -399,9 +534,9 @@ function drawMics(now) {
 
 function drawShot() {
   const x = toPx(shot.x), y = toPy(shot.y), R = Math.max(6, L.scale * 0.014);
-  ctx.beginPath(); ctx.arc(x, y, R + 3.5, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(x, y, R + 3.5 * L.u, 0, Math.PI * 2);
   ctx.fillStyle = COLOR.navy; ctx.fill();
-  ctx.beginPath(); ctx.arc(x, y, R + 2, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(x, y, R + 2 * L.u, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF'; ctx.fill();
   ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
   ctx.fillStyle = COLOR.accent; ctx.fill();
@@ -409,7 +544,7 @@ function drawShot() {
 
 function drawEstimate() {
   const x = toPx(estimate.x), y = toPy(estimate.y), R = Math.max(14, L.scale * 0.035);
-  ctx.strokeStyle = COLOR.navy; ctx.lineWidth = 3;
+  ctx.strokeStyle = COLOR.navy; ctx.lineWidth = 3 * L.u;
   ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(x - R * 1.6, y); ctx.lineTo(x - R * 0.55, y);
@@ -423,8 +558,8 @@ function drawCrosshair() {
   const x = toPx(crosshair.x), y = toPy(crosshair.y), R = Math.max(16, L.scale * 0.045);
   ctx.save();
   ctx.globalAlpha = 0.9;
-  ctx.strokeStyle = COLOR.slate; ctx.lineWidth = 2;
-  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = COLOR.slate; ctx.lineWidth = 2 * L.u;
+  ctx.setLineDash([4 * L.u, 4 * L.u]);
   ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
   ctx.setLineDash([]);
   ctx.beginPath();
@@ -433,7 +568,7 @@ function drawCrosshair() {
   ctx.moveTo(x, y - R * 1.5); ctx.lineTo(x, y - R * 0.35);
   ctx.moveTo(x, y + R * 0.35); ctx.lineTo(x, y + R * 1.5);
   ctx.stroke();
-  ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fillStyle = COLOR.slate; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y, 2.5 * L.u, 0, Math.PI * 2); ctx.fillStyle = COLOR.slate; ctx.fill();
   // coordinates next to the crosshair
   ctx.font = `600 ${L.font * 0.8}px ${MONO}`;
   ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
@@ -452,11 +587,133 @@ function drawReadout() {
   const w = ctx.measureText(text).width;
   const x = toPx(0) + L.font * 3.6, y = toPy(FRAME_H) + L.font * 0.9;
   ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#E3E7EE'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(x - 10, y - 5, w + 20, L.font * 1.45, 6); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#E3E7EE'; ctx.lineWidth = 1 * L.u;
+  ctx.beginPath(); ctx.roundRect(x - 10 * L.u, y - 5 * L.u, w + 20 * L.u, L.font * 1.45, 6 * L.u); ctx.fill(); ctx.stroke();
   ctx.fillStyle = COLOR.accent;
   ctx.textAlign = 'left'; ctx.textBaseline = 'top';
   ctx.fillText(text, x, y);
+}
+
+// ---------------- timing diagram (strip below the map) ----------------
+// One row per mic on a shared time axis (ms since impact). As the shock wave
+// reaches a mic, its row shows the N-wave pulse and the comparator's rising
+// edge; once all four are in, arrows show each TDoA relative to Mic 1.
+const tcanvas = document.getElementById('timing-canvas');
+const tctx = tcanvas.getContext('2d');
+const TL = {};
+const T_MAX = Math.hypot(FRAME_W, FRAME_H) / WAVE_SPEED * 1.05;  // fixed axis: farthest possible arrival
+
+function resizeTiming() {
+  const box = tcanvas.parentElement.getBoundingClientRect();
+  TL.w = box.width; TL.h = box.height;
+  if (!TL.w || !TL.h) return;
+  TL.dpr = window.devicePixelRatio || 1;
+  tcanvas.width = Math.round(TL.w * TL.dpr);
+  tcanvas.height = Math.round(TL.h * TL.dpr);
+  tcanvas.style.width = TL.w + 'px';
+  tcanvas.style.height = TL.h + 'px';
+  TL.font = (parseFloat(getComputedStyle(document.documentElement).fontSize) || 18) * 0.82;
+  TL.ml = TL.font * 7.2; TL.mr = TL.font * 1.5; TL.mt = TL.font * 2.4; TL.mb = TL.font * 1.7;
+}
+
+function drawTiming() {
+  if (!TL.w || !TL.h) return;
+  const c = tctx, u = L.u;
+  c.setTransform(TL.dpr, 0, 0, TL.dpr, 0, 0);
+  c.clearRect(0, 0, TL.w, TL.h);
+  const x0 = TL.ml, x1 = TL.w - TL.mr, y0 = TL.mt, y1 = TL.h - TL.mb;
+  const tx = t => x0 + (t / T_MAX) * (x1 - x0);
+  const rowH = (y1 - y0) / MICS.length;
+
+  // title
+  c.textBaseline = 'middle'; c.textAlign = 'left';
+  c.fillStyle = COLOR.navy; c.font = `700 ${TL.font * 1.1}px ${FONT}`;
+  const title = 'Microphone Signals & Comparator Edges';
+  c.fillText(title, TL.font * 0.9, TL.mt * 0.48);
+  c.fillStyle = COLOR.gray; c.font = `${TL.font}px ${FONT}`;
+  c.fillText('N-wave at each mic \u2192 comparator rising edge \u2192 timer capture',
+    TL.font * 0.9 + c.measureText(title).width * 1.1 + TL.font * 1.2, TL.mt * 0.48);
+
+  // time grid + axis (1 ms steps)
+  c.lineWidth = 1 * u;
+  c.font = `${TL.font * 0.9}px ${FONT}`;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let ms = 0; ms / 1000 <= T_MAX; ms++) {
+    const x = tx(ms / 1000);
+    c.strokeStyle = ms === 0 ? COLOR.gridMajor : COLOR.grid;
+    c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke();
+    c.fillStyle = COLOR.gray; c.fillText(String(ms), x, y1 + TL.font * 0.35);
+  }
+  c.textAlign = 'left';
+  c.fillText('Time (ms)', TL.font * 0.9, y1 + TL.font * 0.35);
+
+  // rows
+  const times = shot ? usedTimes() : null;
+  MICS.forEach((m, i) => {
+    const yc = y0 + rowH * (i + 0.5);
+    c.fillStyle = COLOR.navy; c.font = `700 ${TL.font * 1.05}px ${FONT}`;
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillText(m.label, TL.font * 0.9, yc);
+    c.strokeStyle = '#D9DEE7'; c.lineWidth = 1.5 * u;
+    c.beginPath(); c.moveTo(x0, yc); c.lineTo(x1, yc); c.stroke();
+
+    if (shot && hitTimes[i] !== null) {
+      // N-wave: sharp rise, linear fall through zero, sharp return
+      const t = trueTimes[i], A = rowH * 0.32, dur = T_MAX * 0.025;
+      c.strokeStyle = COLOR.slate; c.lineWidth = 2 * u; c.lineJoin = 'miter';
+      c.beginPath();
+      c.moveTo(tx(t), yc); c.lineTo(tx(t), yc - A); c.lineTo(tx(t + dur), yc + A); c.lineTo(tx(t + dur), yc);
+      c.stroke();
+      // comparator edge (captured time)
+      const xe = tx(times[i]);
+      c.strokeStyle = COLOR.navy; c.lineWidth = 2.5 * u;
+      c.beginPath(); c.moveTo(xe, yc - rowH * 0.45); c.lineTo(xe, yc + rowH * 0.45); c.stroke();
+      c.fillStyle = COLOR.navy;
+      c.beginPath(); c.arc(xe, yc - rowH * 0.45, 3 * u, 0, Math.PI * 2); c.fill();
+    }
+  });
+
+  if (!shot) {
+    c.fillStyle = COLOR.gray; c.font = `italic ${TL.font * 1.05}px ${FONT}`;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('Fire a shot to see when the shock wave reaches each microphone', (x0 + x1) / 2, y0 + rowH * 2);
+  }
+
+  // TDoA arrows, measured from Mic 1's edge
+  if (shot && estimate) {
+    const xr = tx(times[0]);
+    c.save();
+    c.strokeStyle = COLOR.navy; c.lineWidth = 1.5 * u; c.setLineDash([5 * u, 4 * u]);
+    c.beginPath(); c.moveTo(xr, y0); c.lineTo(xr, y1); c.stroke();
+    c.restore();
+    for (let i = 1; i < MICS.length; i++) {
+      const yc = y0 + rowH * (i + 0.5), ya = yc + rowH * 0.3;
+      const xe = tx(times[i]);
+      const dir = Math.sign(xe - xr) || 1, head = Math.min(7 * u, Math.abs(xe - xr) / 2);
+      c.strokeStyle = COLOR.navy; c.fillStyle = COLOR.navy; c.lineWidth = 1.5 * u;
+      c.beginPath(); c.moveTo(xr, ya); c.lineTo(xe, ya); c.stroke();
+      c.beginPath(); c.moveTo(xe, ya); c.lineTo(xe - dir * head, ya - head * 0.6); c.lineTo(xe - dir * head, ya + head * 0.6); c.closePath(); c.fill();
+      const us = (times[i] - times[0]) * 1e6;
+      const label = `\u0394t${i + 1}1 = ${us >= 0 ? '+' : '\u2212'}${Math.abs(us).toFixed(2)} \u00b5s`;
+      c.font = `700 ${TL.font * 0.95}px ${FONT}`;
+      const lw = c.measureText(label).width;
+      // put the label beside the arrow, on the side away from Mic 1's line
+      let lx = dir > 0 ? Math.max(xe, xr) + TL.font * 0.6 : Math.min(xe, xr) - TL.font * 0.6 - lw;
+      if (lx < x0) lx = Math.max(xe, xr) + TL.font * 0.6;
+      if (lx + lw > x1) lx = Math.min(xe, xr) - TL.font * 0.6 - lw;
+      c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.lineWidth = 4 * u; c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineJoin = 'round';
+      c.strokeText(label, lx, ya);
+      c.fillText(label, lx, ya);
+    }
+  }
+
+  // sweeping cursor during the slow-motion shot
+  if (running && shot) {
+    const x = tx(Math.min(simTime, T_MAX));
+    c.strokeStyle = COLOR.accent; c.lineWidth = 2 * u;
+    c.beginPath(); c.moveTo(x, y0 - TL.font * 0.3); c.lineTo(x, y1); c.stroke();
+  }
 }
 
 // ---------------- side panel ----------------
@@ -475,14 +732,18 @@ function updatePanel() {
     setVal('bullet-x', DASH, 'waiting'); setVal('bullet-y', DASH, 'waiting');
   }
 
+  document.getElementById('arrival-note').textContent =
+    hwMode ? `(measured: 0.5 \u00b5s timer, \u03c3 ${JITTER_LEVELS_US[jitterIdx]} \u00b5s jitter)` : '';
+  const shown = shot ? usedTimes() : null;
+
   MICS.forEach((m, i) => {
-    if (hitTimes[i] !== null) setVal('t' + (i + 1), (hitTimes[i] * 1000).toFixed(4) + ' ms', 'hit');
+    if (hitTimes[i] !== null) setVal('t' + (i + 1), (shown[i] * 1000).toFixed(4) + ' ms', 'hit');
     else setVal('t' + (i + 1), DASH, 'waiting');
   });
 
   for (let i = 1; i < MICS.length; i++) {
     if (hitTimes[i] !== null && hitTimes[0] !== null) {
-      const us = (hitTimes[i] - hitTimes[0]) * 1e6;
+      const us = (shown[i] - shown[0]) * 1e6;
       setVal('d' + (i + 1), (us >= 0 ? '+' : '−') + Math.abs(us).toFixed(2) + ' µs', 'hit');
     } else setVal('d' + (i + 1), DASH, 'waiting');
   }
@@ -492,8 +753,14 @@ function updatePanel() {
     setVal('est-y', estimate.y.toFixed(4) + ' m', 'solved');
     const errMm = distM(shot.x, shot.y, estimate.x, estimate.y) * 1000;
     setVal('est-err', errMm.toFixed(3) + ' mm', 'solved');
+    const ok = errMm <= SPEC_M * 1000;
+    const spec = document.getElementById('spec-status');
+    spec.textContent = ok ? '\u2713 Within goal' : '\u2717 Outside goal';
+    spec.className = 'spec ' + (ok ? 'ok' : 'bad');
   } else {
     setVal('est-x', DASH, 'waiting'); setVal('est-y', DASH, 'waiting'); setVal('est-err', DASH, 'waiting');
+    const spec = document.getElementById('spec-status');
+    spec.textContent = DASH; spec.className = 'spec waiting';
   }
 }
 
@@ -566,7 +833,9 @@ function pollPad(dt) {
 
   if (pressed(BTN.A) || pressed(BTN.RT)) fireAt(crosshair.x, crosshair.y);
   if (pressed(BTN.B)) clearSim();
-  if (pressed(BTN.Y)) rumble(400, 1.0, 1.0, 1.0);   // hidden: test rumble
+  if (pressed(BTN.X)) toggleHardware();
+  if (pressed(BTN.LB)) cycleJitter();
+  if (pressed(BTN.Y)) toggleHeatmap();
 
   prevButtons = pad.buttons.map((_, i) => down(i));
 }
@@ -588,7 +857,7 @@ function updateDiag(now) {
   const pad = getPad();
   const act = pad && pad.vibrationActuator;
   diagEl.textContent = [
-    'DIAGNOSTICS (press D to hide, Y on controller = test rumble)',
+    'DIAGNOSTICS (press D to hide, R on keyboard = test rumble)',
     `controller:     ${pad ? pad.id : 'none'}`,
     `mapping:        ${pad ? pad.mapping || '(none)' : '-'}`,
     `vibration:      ${act ? 'yes, effects = ' + (act.effects || [act.type]).join(', ') : 'NOT available'}`,
@@ -625,6 +894,11 @@ window.addEventListener('keydown', e => {
   if (e.key === ' ' || e.key === 'Enter') fireAt(crosshair.x, crosshair.y);
   if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'c' || e.key === 'C') clearSim();
   if (e.key === 'd' || e.key === 'D') { diagEl.hidden = !diagEl.hidden; diagTimer = 0; }
+  if (e.key === 'r' || e.key === 'R') rumble(400, 1.0, 1.0, 1.0);   // test rumble
+  if (e.key === 'h' || e.key === 'H') toggleHardware();
+  if (e.key === 'j' || e.key === 'J') cycleJitter();
+  if (e.key === 'm' || e.key === 'M') toggleHeatmap();
+  if (e.key === 't' || e.key === 'T') toggleTiming();
   if (e.key === 'f' || e.key === 'F') {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
@@ -672,5 +946,6 @@ document.getElementById('model-info').innerHTML =
   `Frame ${FRAME_W} m &times; ${FRAME_H} m &middot; Target 23&Prime; &times; 35&Prime;`;
 
 resize();
+resizeTiming();
 updatePanel();
 requestAnimationFrame(loop);

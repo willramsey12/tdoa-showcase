@@ -186,7 +186,61 @@ function refine(x, y, d) {
   return { x, y, cost };
 }
 
+// ---------------------------------------------------------------------
+// Real-hardware timing model
+// ---------------------------------------------------------------------
+// The STM32 timer (TIM2) counts at 2 MHz, so every capture is rounded DOWN
+// to a 0.5 us tick. The timer's count is not synchronized with the shot,
+// so a random clock phase (0..1 tick) is added each shot. On top of that,
+// each mic gets random timing jitter (Gaussian, standard deviation sigma),
+// like a comparator triggering on a slightly noisy edge.
+const TIMER_TICK = 0.5e-6; // s (2 MHz)
+
+function gaussian() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function measureTimes(trueTimes, sigma) {
+  const phase = Math.random() * TIMER_TICK;
+  return trueTimes.map(t => Math.floor((t + phase + sigma * gaussian()) / TIMER_TICK) * TIMER_TICK);
+}
+
+// ---------------------------------------------------------------------
+// Sensitivity: timing margin at a point
+// ---------------------------------------------------------------------
+// For a small timing error e_k at each mic, the TDoAs change by
+// (e_i - e_1) and the solution moves by roughly  J+ * delta_tau, where J is
+// how the TDoAs change with position (linearized). We take the WORST case
+// over every combination of +/- error at the four mics, then ask: how big
+// can the timing error be before the solution misses by more than `specM`?
+// Returned in microseconds. Bigger = more forgiving.
+function timingMargin(x, y, specM) {
+  const c = WAVE_SPEED;
+  const g = MICS.map(m => {
+    const r = Math.max(distM(x, y, m.x, m.y), 1e-9);
+    return [(x - m.x) / r, (y - m.y) / r];   // direction from mic to point
+  });
+  const J = [];
+  for (let i = 1; i < MICS.length; i++) J.push([(g[i][0] - g[0][0]) / c, (g[i][1] - g[0][1]) / c]);
+  let a = 0, b = 0, d = 0;
+  for (const r of J) { a += r[0] * r[0]; b += r[0] * r[1]; d += r[1] * r[1]; }
+  const det = a * d - b * b;
+  if (!(det > 0)) return 0;
+  let worst = 0; // meters of error per 1 s of timing error
+  for (let s = 0; s < 16; s++) {
+    const e = [0, 1, 2, 3].map(k => ((s >> k) & 1 ? 1 : -1));
+    let gx = 0, gy = 0;
+    J.forEach((r, k) => { const tau = e[k + 1] - e[0]; gx += r[0] * tau; gy += r[1] * tau; });
+    const dx = (d * gx - b * gy) / det, dy = (a * gy - b * gx) / det;
+    worst = Math.max(worst, Math.hypot(dx, dy));
+  }
+  return (specM / worst) * 1e6;
+}
+
 // let Node load this file for testing (ignored in the browser)
 if (typeof module !== 'undefined') {
-  module.exports = { SPEED_OF_SOUND, BULLET_SPEED, MACH_ANGLE, WAVE_SPEED, TARGET_W, TARGET_H, FRAME_W, FRAME_H, MICS, distM, arrivalTimes, localize, linearSolve, residuals };
+  module.exports = { TIMER_TICK, measureTimes, timingMargin, SPEED_OF_SOUND, BULLET_SPEED, MACH_ANGLE, WAVE_SPEED, TARGET_W, TARGET_H, FRAME_W, FRAME_H, MICS, distM, arrivalTimes, localize, linearSolve, residuals };
 }

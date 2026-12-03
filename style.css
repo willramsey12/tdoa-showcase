@@ -16,7 +16,7 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
-html { font-size: clamp(13px, 1.7vh, 24px); }  /* ~18px at 1080p */
+html { font-size: max(10px, 1.7vh); }  /* scales with screen height: ~18px at 1080p, ~37px at 4K */
 
 body {
   font-family: var(--font);
@@ -68,6 +68,25 @@ h1 { color: var(--navy); font-size: 2.1rem; font-weight: 700; letter-spacing: -0
   min-height: 0;
 }
 
+#left {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 0.8rem;
+  min-height: 0;
+}
+#left.no-timing { grid-template-rows: 1fr; }
+#left.no-timing #timing { display: none; }
+
+#timing {
+  position: relative;
+  height: 21vh;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+#timing-canvas { position: absolute; inset: 0; display: block; }
+
 #stage {
   position: relative;
   min-height: 0;
@@ -110,6 +129,10 @@ h2 small { color: var(--gray); font-weight: 400; font-size: 0.85rem; }
 
 .row-big { font-size: 1.3rem; margin-top: 0.2rem; padding-top: 0.3rem; border-top: 1px solid var(--line); }
 .row-big > span:first-child { color: var(--navy); font-weight: 700; }
+.row-spec { font-size: 0.95rem; color: var(--gray); }
+.spec { font-weight: 700; }
+.spec.ok   { color: var(--navy); }
+.spec.bad  { color: var(--accent); }
 
 .legend-row { display: flex; align-items: center; gap: 0.75rem; font-size: 0.98rem; padding: 0.08rem 0; }
 .lg { display: inline-block; flex: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; }
@@ -132,7 +155,7 @@ h2 small { color: var(--gray); font-weight: 400; font-size: 0.85rem; }
 
 /* ---------- controls legend ---------- */
 #controls {
-  display: flex; align-items: center; gap: 1.8rem;
+  display: flex; align-items: center; gap: 1.4rem;
   padding: 0.7rem 1.8rem;
   background: var(--card);
   border-top: 1px solid var(--line);
@@ -151,3 +174,8 @@ kbd {
   font-family: inherit; font-size: 0.85rem; font-weight: 700; text-align: center;
 }
 kbd.round { border-radius: 50%; padding: 0.12rem 0; width: 1.8rem; background: var(--navy); color: #fff; }
+/* Xbox face-button colors */
+kbd.xbox-a { background: #2E9E3E; border-color: #1F7A2D; }
+kbd.xbox-b { background: #D6332C; border-color: #A82520; }
+kbd.xbox-x { background: #2B6CC4; border-color: #1F539A; }
+kbd.xbox-y { background: #E9B10E; border-color: #B98A06; color: #1F2A44; }

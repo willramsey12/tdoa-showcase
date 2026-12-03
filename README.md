@@ -35,15 +35,25 @@ No internet connection is needed.
 | D-pad | Fine aim |
 | A or right trigger | Fire (the controller rumbles) |
 | B | Clear |
-| Y | Test rumble |
+| X | Hardware timing on/off (0.5 µs timer + jitter) |
+| LB | Cycle jitter: 0 → 0.5 → 1 → 2 → 5 → 10 µs (turns hardware timing on) |
+| Y | Sensitivity heatmap on/off |
 | Mouse | Click on the grid to fire |
-| Keyboard | Arrows aim (hold Shift for fine aim), Space fires, Esc clears, **F** toggles full screen, **D** toggles diagnostics |
+| Keyboard | Arrows aim (hold Shift for fine aim), Space fires, Esc clears, **H** hardware timing, **J** jitter, **M** heatmap, **T** timing strip, **F** full screen, **D** diagnostics, **R** test rumble |
 
 ### If the controller doesn't rumble
-Press **D** to open the diagnostics panel, then press **Y** on the controller and read the **last rumble** line.
+Press **D** to open the diagnostics panel, then press **R** on the keyboard and read the **last rumble** line.
 
 - **`... : complete` but you felt nothing.** The browser sent the rumble command, but it didn't reach the controller. This is usually Bluetooth interference from a USB-C hub or HDMI adapter near the Mac. Move the adapter or hub away from the Mac, try a different port, use a direct USB-C-to-HDMI cable instead of a hub, and keep the controller close.
 - **`failed`, `threw` or `NOT available`.** The browser itself can't rumble this controller. Try the other browser (Chrome or Safari).
+
+## Booth features
+
+**Hardware timing (X).** Real captures are rounded down to the STM32 timer's 0.5 µs tick (2 MHz TIM2). The timer's starting point is randomized each shot. Each mic also gets Gaussian timing jitter (σ set with LB), like a comparator triggering on a noisy edge. The solver only sees these "measured" times, so the error becomes realistic and is checked against the ±3 mm design goal. With the timer alone, the error on the target is about 0.05 mm. It reaches roughly 0.7 mm at σ = 2 µs, and starts exceeding 3 mm around σ = 5–10 µs.
+
+**Sensitivity heatmap (Y).** For every point in the frame, the heatmap shows how much timing error each mic can have (worst case over every ± combination) before the solution can miss by more than 3 mm. It uses a linearized TDoA Jacobian. The colors match the poster's MATLAB plots: dark blue means a small margin (sensitive), and yellow means a large margin. For this layout the margin ranges from about 1 µs at the far corners to about 6 µs.
+
+**Timing diagram (below the map).** Each mic's row shows its N-wave and the comparator's rising edge (the captured time). Once all four arrive, arrows show Δt₂₁, Δt₃₁ and Δt₄₁ relative to Mic 1. In hardware timing mode, the edges are the measured times.
 
 ## How the solver works
 

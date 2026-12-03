@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Acoustic Projectile Localization — TDOA Simulator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header id="topbar">
+    <div class="titles">
+      <h1>Acoustic Projectile Localization</h1>
+      <p class="subtitle">Time Difference of Arrival (TDOA) simulator &middot; 4-microphone target frame</p>
+    </div>
+    <div id="pad-status" class="pill pill-off">
+      <span class="dot"></span><span id="pad-status-text">Press A on the controller to connect</span>
+    </div>
+  </header>
+
+  <main id="layout">
+    <section id="stage">
+      <canvas id="sim"></canvas>
+    </section>
+
+    <aside id="panel">
+      <div class="card">
+        <div class="card-title">Shot &mdash; true position</div>
+        <div class="row"><span>X</span><span id="bullet-x" class="val waiting">&mdash;</span></div>
+        <div class="row"><span>Y</span><span id="bullet-y" class="val waiting">&mdash;</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Arrival times</div>
+        <div class="row"><span><i class="mic-dot m1"></i>M1 &nbsp;<small id="m1-pos"></small></span><span id="t1" class="val waiting">&mdash;</span></div>
+        <div class="row"><span><i class="mic-dot m2"></i>M2 &nbsp;<small id="m2-pos"></small></span><span id="t2" class="val waiting">&mdash;</span></div>
+        <div class="row"><span><i class="mic-dot m3"></i>M3 &nbsp;<small id="m3-pos"></small></span><span id="t3" class="val waiting">&mdash;</span></div>
+        <div class="row"><span><i class="mic-dot m4"></i>M4 &nbsp;<small id="m4-pos"></small></span><span id="t4" class="val waiting">&mdash;</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Time differences <small>(relative to M1)</small></div>
+        <div class="row"><span>&Delta;t<sub>21</sub> = t<sub>2</sub> &minus; t<sub>1</sub></span><span id="d2" class="val waiting">&mdash;</span></div>
+        <div class="row"><span>&Delta;t<sub>31</sub> = t<sub>3</sub> &minus; t<sub>1</sub></span><span id="d3" class="val waiting">&mdash;</span></div>
+        <div class="row"><span>&Delta;t<sub>41</sub> = t<sub>4</sub> &minus; t<sub>1</sub></span><span id="d4" class="val waiting">&mdash;</span></div>
+      </div>
+
+      <div class="card card-result">
+        <div class="card-title">Estimated position <small>(from time differences only)</small></div>
+        <div class="row"><span>X</span><span id="est-x" class="val waiting">&mdash;</span></div>
+        <div class="row"><span>Y</span><span id="est-y" class="val waiting">&mdash;</span></div>
+        <div class="row row-big"><span>Error</span><span id="est-err" class="val waiting">&mdash;</span></div>
+      </div>
+
+      <div class="card card-legend">
+        <div class="card-title">How to read it</div>
+        <div class="legend-row"><i class="lg lg-shot"></i>True shot location</div>
+        <div class="legend-row"><i class="lg lg-wave"></i>Sound wave spreading at 343 m/s</div>
+        <div class="legend-row"><i class="lg lg-curve"></i>Each time difference puts the shot on one curve</div>
+        <div class="legend-row"><i class="lg lg-est"></i>Estimate = where the curves cross</div>
+      </div>
+
+      <div id="model-info">
+        Speed of sound 343 m/s &middot; Frame 2 m &times; 2 m &middot; 4 microphones
+      </div>
+    </aside>
+  </main>
+
+  <footer id="controls">
+    <span class="ctl"><kbd class="stick">L</kbd> Aim</span>
+    <span class="ctl"><kbd class="btn-a">A</kbd> or <kbd>RT</kbd> Fire</span>
+    <span class="ctl"><kbd>D-pad</kbd> Fine aim</span>
+    <span class="ctl"><kbd class="btn-b">B</kbd> Clear</span>
+    <span class="sep"></span>
+    <span class="ctl alt">Mouse: click to fire &middot; Keyboard: arrows + Space &middot; <kbd>F</kbd> full screen</span>
+  </footer>
+
+  <script src="tdoa.js"></script>
+  <script src="sim.js"></script>
+</body>
+</html>

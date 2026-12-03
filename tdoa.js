@@ -2,26 +2,45 @@
 // tdoa.js — the physics and math (no drawing, no controller code)
 // =====================================================================
 //
-// Model: the bullet passes straight through the target plane at (x, y).
-// The acoustic wave spreads out from that point as an expanding circle
-// at the speed of sound. Each microphone records the moment the circle
-// reaches it. The localizer only receives the DIFFERENCES between those
-// arrival times (like the real hardware, which never knows the exact
-// moment the bullet passed) and works backwards to (x, y).
+// Model: a supersonic bullet passes straight through the target plane at
+// (x, y). It drags a Mach cone (shock wave) behind it. Where that cone
+// cuts the target plane it makes an expanding circle centered on the
+// impact point. Each microphone records the moment the circle reaches it.
+// The localizer only receives the DIFFERENCES between those arrival times
+// (like the real hardware, which never knows the exact moment the bullet
+// passed) and works backwards to (x, y).
 
-const SPEED_OF_SOUND = 343; // m/s
-const FRAME_W = 2;          // frame width  (m)
-const FRAME_H = 2;          // frame height (m)
+const SPEED_OF_SOUND = 343; // m/s, speed of sound in air
+const BULLET_SPEED = 900;   // m/s, 5.56 mm round (about Mach 2.6)
+
+// Mach angle: sin(alpha) = c / v   ->  about 22.4 degrees
+const MACH_ANGLE = Math.asin(SPEED_OF_SOUND / BULLET_SPEED);
+
+// How fast the shock-wave circle grows across the target plane.
+// t seconds after the bullet passes the plane it is v*t past it, and the
+// cone's radius there is v*t*tan(alpha). So the circle grows at
+//   v * tan(alpha) = c / cos(alpha)   ->  about 371 m/s
+const WAVE_SPEED = SPEED_OF_SOUND / Math.cos(MACH_ANGLE);
+
+const FRAME_W = 1.6;        // frame width  (m)
+const FRAME_H = 1.6;        // frame height (m)
+
+// Paper target: 23 in x 35 in, hung in the center of the frame.
+const TARGET_W = 23 * 0.0254; // 0.584 m
+const TARGET_H = 35 * 0.0254; // 0.889 m
+const TARGET_CX = FRAME_W / 2;
+const TARGET_CY = FRAME_H / 2;
 
 // Microphone positions (m). Origin (0, 0) is the bottom-left corner.
-// Two mics on the left edge, two on the right edge.
+// Two mics on the left post, two on the right post. Same layout as the
+// 2 m frame, scaled by 0.8 to fit the 1.6 m frame.
 // M1 is the reference mic: every time difference is measured against it.
 // (The side panel and the drawing read their positions from this list.)
 const MICS = [
-  { x: 0, y: 0,   label: 'M1' }, // left edge, bottom corner
-  { x: 0, y: 1.5, label: 'M2' }, // left edge, 1.5 m up
-  { x: 2, y: 2,   label: 'M3' }, // right edge, top corner
-  { x: 2, y: 0.5, label: 'M4' }, // right edge, 0.5 m up
+  { x: 0,   y: 0,   label: 'Mic 1' }, // left post, bottom corner
+  { x: 0,   y: 1.2, label: 'Mic 2' }, // left post, 1.2 m up
+  { x: 1.6, y: 1.6, label: 'Mic 3' }, // right post, top corner
+  { x: 1.6, y: 0.4, label: 'Mic 4' }, // right post, 0.4 m up
 ];
 
 // straight-line distance between two points
@@ -33,7 +52,7 @@ function distM(x1, y1, x2, y2) {
 // Forward model: true bullet position -> arrival time at every mic
 // ---------------------------------------------------------------------
 function arrivalTimes(bx, by) {
-  return MICS.map(m => distM(bx, by, m.x, m.y) / SPEED_OF_SOUND);
+  return MICS.map(m => distM(bx, by, m.x, m.y) / WAVE_SPEED);
 }
 
 // ---------------------------------------------------------------------
@@ -43,7 +62,7 @@ function arrivalTimes(bx, by) {
 // Only the time differences relative to mic 1 are used:
 //     d_i = t_i - t_1        (i = 2, 3, 4)
 // so for any candidate point, distance-to-Mi minus distance-to-M1 must
-// equal  c * d_i  (c = speed of sound).
+// equal  c * d_i  (c = WAVE_SPEED, the shock wave's speed across the plane).
 //
 // Step 1  (direct linear solve)
 //   Write r_i = r_1 + c*d_i, square both sides and subtract r_1^2. The
@@ -63,7 +82,7 @@ function arrivalTimes(bx, by) {
 //   point everywhere in the frame, including where Step 1 fails.
 
 function localize(times) {
-  const c = SPEED_OF_SOUND;
+  const c = WAVE_SPEED;
   const d = times.map(t => t - times[0]); // d[0] = 0 (mic 1 vs itself)
 
   const starts = [];
@@ -82,7 +101,7 @@ function localize(times) {
 
 // mismatch between a candidate point and the measured time differences
 function residuals(x, y, d) {
-  const c = SPEED_OF_SOUND;
+  const c = WAVE_SPEED;
   const r1 = distM(x, y, MICS[0].x, MICS[0].y);
   const e = [];
   for (let i = 1; i < MICS.length; i++) {
@@ -98,7 +117,7 @@ function costAt(x, y, d) {
 
 // Step 1: 3x3 linear system in (x, y, r1), solved with Cramer's rule
 function linearSolve(d) {
-  const c = SPEED_OF_SOUND;
+  const c = WAVE_SPEED;
   const m1 = MICS[0];
   const A = [], b = [];
   for (let i = 1; i < MICS.length; i++) {
@@ -169,5 +188,5 @@ function refine(x, y, d) {
 
 // let Node load this file for testing (ignored in the browser)
 if (typeof module !== 'undefined') {
-  module.exports = { SPEED_OF_SOUND, FRAME_W, FRAME_H, MICS, distM, arrivalTimes, localize, linearSolve, residuals };
+  module.exports = { SPEED_OF_SOUND, BULLET_SPEED, MACH_ANGLE, WAVE_SPEED, TARGET_W, TARGET_H, FRAME_W, FRAME_H, MICS, distM, arrivalTimes, localize, linearSolve, residuals };
 }

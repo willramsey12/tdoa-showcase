@@ -155,25 +155,25 @@ h2 small { color: var(--gray); font-weight: 400; font-size: 0.85rem; }
 
 /* ---------- controls legend ---------- */
 #controls {
-  display: flex; align-items: center; gap: 1.4rem;
-  padding: 0.7rem 1.8rem;
+  display: flex; align-items: center; gap: 1.1rem;
+  padding: 0.22rem 1.8rem;
   background: var(--card);
   border-top: 1px solid var(--line);
-  font-size: 1rem;
+  font-size: 0.72rem;
   color: var(--slate);
 }
-.ctl { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 600; }
-.ctl.alt { font-weight: 400; color: var(--gray); font-size: 0.9rem; }
+.ctl { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
+.ctl.alt { font-weight: 400; color: var(--gray); font-size: 1em; }
 .sep { flex: 1; }
 
 kbd {
   display: inline-block;
-  min-width: 1.8rem; padding: 0.12rem 0.5rem;
-  border: 1.5px solid var(--navy); border-radius: 6px;
+  min-width: 1.45em; padding: 0.05em 0.4em;
+  border: 1.5px solid var(--navy); border-radius: 5px;
   background: var(--card); color: var(--navy);
-  font-family: inherit; font-size: 0.85rem; font-weight: 700; text-align: center;
+  font-family: inherit; font-size: 0.9em; font-weight: 700; text-align: center; line-height: 1.3;
 }
-kbd.round { border-radius: 50%; padding: 0.12rem 0; width: 1.8rem; background: var(--navy); color: #fff; }
+kbd.round { border-radius: 50%; padding: 0.05em 0; width: 1.45em; background: var(--navy); color: #fff; }
 /* Xbox face-button colors */
 kbd.xbox-a { background: #2E9E3E; border-color: #1F7A2D; }
 kbd.xbox-b { background: #D6332C; border-color: #A82520; }

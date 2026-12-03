@@ -79,7 +79,7 @@ h1 { color: var(--navy); font-size: 2.1rem; font-weight: 700; letter-spacing: -0
 
 #timing {
   position: relative;
-  height: 21vh;
+  height: 23vh;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;

@@ -616,60 +616,128 @@ function resizeTiming() {
   TL.ml = TL.font * 7.2; TL.mr = TL.font * 1.5; TL.mt = TL.font * 2.4; TL.mb = TL.font * 1.7;
 }
 
+// Measured-style N-wave, traced from a real 5.56 mm recording.
+// tau = time since arrival / N-wave duration; value = pressure / peak.
+// Sharp rise to the peak, fast initial decay, linear fall through zero
+// (with a small kink), trough, sharp recompression with a small overshoot.
+const NWAVE = [
+  [0, 0], [0.09, 1.0], [0.14, 0.62], [0.28, 0.28], [0.43, 0.0], [0.58, -0.25],
+  [0.66, -0.28], [0.70, -0.27], [0.72, -0.35], [0.92, -0.67], [0.97, 0.18],
+  [1.02, 0.0], [1.08, 0.05],
+];
+const NWAVE_DUR = 0.12e-3;   // displayed N-wave length (s): ~0.1 ms is typical for a 5.56 round near the mics
+
+// small fixed "sensor noise" so the trace looks recorded (same every frame)
+function traceNoise(i, k) {
+  const v = Math.sin(k * 12.9898 + i * 78.233) * 43758.5453;
+  return (v - Math.floor(v) - 0.5) * 0.035;
+}
+
+function nwave(tau, i, k) {
+  let v = 0;
+  if (tau >= 0 && tau <= 1.08) {
+    for (let n = 0; n < NWAVE.length - 1; n++) {
+      const [t0, v0] = NWAVE[n], [t1, v1] = NWAVE[n + 1];
+      if (tau >= t0 && tau <= t1) { v = v0 + (v1 - v0) * (tau - t0) / (t1 - t0); break; }
+    }
+  } else if (tau > 1.08) {   // small decaying ringing after the wave
+    const r = tau - 1.08;
+    v = 0.05 * Math.cos(2 * Math.PI * r / 0.16) * Math.exp(-r / 0.35);
+  }
+  return v + traceNoise(i, k);
+}
+
 function drawTiming() {
   if (!TL.w || !TL.h) return;
   const c = tctx, u = L.u;
   c.setTransform(TL.dpr, 0, 0, TL.dpr, 0, 0);
   c.clearRect(0, 0, TL.w, TL.h);
   const x0 = TL.ml, x1 = TL.w - TL.mr, y0 = TL.mt, y1 = TL.h - TL.mb;
-  const tx = t => x0 + (t / T_MAX) * (x1 - x0);
+  // Time window: zoomed to this shot's arrivals so the N-wave shape is readable
+  let w0 = 0, w1 = T_MAX;
+  if (shot) {
+    const first = Math.min(...trueTimes), last = Math.max(...trueTimes);
+    const pad = Math.max(0.12e-3, 0.12 * (last - first));
+    w0 = Math.max(0, first - pad);
+    w1 = last + NWAVE_DUR * 1.4 + pad;
+    if (w1 - w0 < 1.0e-3) { const mid = (w0 + w1) / 2; w0 = Math.max(0, mid - 0.5e-3); w1 = w0 + 1.0e-3; }
+  }
+  const tx = t => x0 + ((t - w0) / (w1 - w0)) * (x1 - x0);
   const rowH = (y1 - y0) / MICS.length;
 
-  // title
+  // title + color key
   c.textBaseline = 'middle'; c.textAlign = 'left';
   c.fillStyle = COLOR.navy; c.font = `700 ${TL.font * 1.1}px ${FONT}`;
   const title = 'Microphone Signals & Comparator Edges';
-  c.fillText(title, TL.font * 0.9, TL.mt * 0.48);
-  c.fillStyle = COLOR.gray; c.font = `${TL.font}px ${FONT}`;
-  c.fillText('N-wave at each mic \u2192 comparator rising edge \u2192 timer capture',
-    TL.font * 0.9 + c.measureText(title).width * 1.1 + TL.font * 1.2, TL.mt * 0.48);
+  const ty = TL.mt * 0.48;
+  c.fillText(title, TL.font * 0.9, ty);
+  let kx = TL.font * 0.9 + c.measureText(title).width + TL.font * 2;
+  c.font = `${TL.font}px ${FONT}`;
+  c.strokeStyle = COLOR.accent; c.lineWidth = 2 * u;
+  c.beginPath(); c.moveTo(kx, ty); c.lineTo(kx + TL.font * 1.6, ty); c.stroke();
+  kx += TL.font * 2.1;
+  c.fillStyle = COLOR.slate; c.fillText('N-wave at the mic', kx, ty);
+  kx += c.measureText('N-wave at the mic').width + TL.font * 1.6;
+  c.strokeStyle = COLOR.navy; c.lineWidth = 2.5 * u;
+  c.beginPath(); c.moveTo(kx + TL.font * 0.3, ty - TL.font * 0.6); c.lineTo(kx + TL.font * 0.3, ty + TL.font * 0.6); c.stroke();
+  kx += TL.font * 1.0;
+  c.fillText('Comparator edge (captured time)', kx, ty);
 
-  // time grid + axis (1 ms steps)
+  // time grid + axis: pick a tick step that gives about 6-10 labels
+  const spanMs = (w1 - w0) * 1000;
+  const stepMs = [0.05, 0.1, 0.2, 0.25, 0.5, 1].find(v => spanMs / v <= 10) || 1;
+  const decimals = stepMs < 0.1 ? 2 : stepMs < 1 ? (stepMs === 0.25 ? 2 : 1) : 0;
   c.lineWidth = 1 * u;
   c.font = `${TL.font * 0.9}px ${FONT}`;
   c.textAlign = 'center'; c.textBaseline = 'top';
-  for (let ms = 0; ms / 1000 <= T_MAX; ms++) {
-    const x = tx(ms / 1000);
-    c.strokeStyle = ms === 0 ? COLOR.gridMajor : COLOR.grid;
+  for (let k = Math.ceil(w0 * 1000 / stepMs - 1e-9); k * stepMs <= w1 * 1000 + 1e-9; k++) {
+    const ms = k * stepMs, x = tx(ms / 1000);
+    c.strokeStyle = COLOR.grid;
     c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke();
-    c.fillStyle = COLOR.gray; c.fillText(String(ms), x, y1 + TL.font * 0.35);
+    c.fillStyle = COLOR.gray; c.fillText(ms.toFixed(decimals), x, y1 + TL.font * 0.35);
   }
   c.textAlign = 'left';
   c.fillText('Time (ms)', TL.font * 0.9, y1 + TL.font * 0.35);
 
-  // rows
+  // how far the "recording" has progressed (clamped to the window)
+  const tNow = shot ? (running ? clamp(simTime, w0, w1) : w1) : w0;
   const times = shot ? usedTimes() : null;
+  const A = rowH * 0.66;          // peak height of the N-wave in px (trough is 0.67 of this)
+  const step = 1.5 * u;           // px between trace samples
+
   MICS.forEach((m, i) => {
     const yc = y0 + rowH * (i + 0.5);
     c.fillStyle = COLOR.navy; c.font = `700 ${TL.font * 1.05}px ${FONT}`;
     c.textAlign = 'left'; c.textBaseline = 'middle';
     c.fillText(m.label, TL.font * 0.9, yc);
-    c.strokeStyle = '#D9DEE7'; c.lineWidth = 1.5 * u;
-    c.beginPath(); c.moveTo(x0, yc); c.lineTo(x1, yc); c.stroke();
 
-    if (shot && hitTimes[i] !== null) {
-      // N-wave: sharp rise, linear fall through zero, sharp return
-      const t = trueTimes[i], A = rowH * 0.32, dur = T_MAX * 0.025;
-      c.strokeStyle = COLOR.slate; c.lineWidth = 2 * u; c.lineJoin = 'miter';
-      c.beginPath();
-      c.moveTo(tx(t), yc); c.lineTo(tx(t), yc - A); c.lineTo(tx(t + dur), yc + A); c.lineTo(tx(t + dur), yc);
-      c.stroke();
-      // comparator edge (captured time)
+    // light baseline for the part not yet recorded
+    const xNow = tx(tNow);
+    c.strokeStyle = '#D9DEE7'; c.lineWidth = 1.5 * u;
+    c.beginPath(); c.moveTo(Math.max(x0, xNow), yc); c.lineTo(x1, yc); c.stroke();
+
+    if (!shot) return;
+
+    // comparator edge (captured time), drawn first so the red trace stays on top
+    if (hitTimes[i] !== null) {
       const xe = tx(times[i]);
-      c.strokeStyle = COLOR.navy; c.lineWidth = 2.5 * u;
-      c.beginPath(); c.moveTo(xe, yc - rowH * 0.45); c.lineTo(xe, yc + rowH * 0.45); c.stroke();
+      c.strokeStyle = COLOR.navy; c.lineWidth = 2 * u;
+      c.beginPath(); c.moveTo(xe, yc - rowH * 0.48); c.lineTo(xe, yc + rowH * 0.48); c.stroke();
       c.fillStyle = COLOR.navy;
-      c.beginPath(); c.arc(xe, yc - rowH * 0.45, 3 * u, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(xe, yc - rowH * 0.48, 3 * u, 0, Math.PI * 2); c.fill();
+    }
+
+    // recorded trace in Mines red, from the window start up to now
+    if (xNow > x0) {
+      c.strokeStyle = COLOR.accent; c.lineWidth = 2 * u; c.lineJoin = 'round';
+      c.beginPath();
+      let k = Math.round(w0 * 1e7);          // keeps the noise pattern fixed in time
+      for (let x = x0; x <= xNow; x += step, k++) {
+        const t = w0 + (x - x0) / (x1 - x0) * (w1 - w0);
+        const y = yc - A * nwave((t - trueTimes[i]) / NWAVE_DUR, i, k);
+        if (x === x0) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.stroke();
     }
   });
 
@@ -679,40 +747,13 @@ function drawTiming() {
     c.fillText('Fire a shot to see when the shock wave reaches each microphone', (x0 + x1) / 2, y0 + rowH * 2);
   }
 
-  // TDoA arrows, measured from Mic 1's edge
-  if (shot && estimate) {
-    const xr = tx(times[0]);
-    c.save();
-    c.strokeStyle = COLOR.navy; c.lineWidth = 1.5 * u; c.setLineDash([5 * u, 4 * u]);
-    c.beginPath(); c.moveTo(xr, y0); c.lineTo(xr, y1); c.stroke();
-    c.restore();
-    for (let i = 1; i < MICS.length; i++) {
-      const yc = y0 + rowH * (i + 0.5), ya = yc + rowH * 0.3;
-      const xe = tx(times[i]);
-      const dir = Math.sign(xe - xr) || 1, head = Math.min(7 * u, Math.abs(xe - xr) / 2);
-      c.strokeStyle = COLOR.navy; c.fillStyle = COLOR.navy; c.lineWidth = 1.5 * u;
-      c.beginPath(); c.moveTo(xr, ya); c.lineTo(xe, ya); c.stroke();
-      c.beginPath(); c.moveTo(xe, ya); c.lineTo(xe - dir * head, ya - head * 0.6); c.lineTo(xe - dir * head, ya + head * 0.6); c.closePath(); c.fill();
-      const us = (times[i] - times[0]) * 1e6;
-      const label = `\u0394t${i + 1}1 = ${us >= 0 ? '+' : '\u2212'}${Math.abs(us).toFixed(2)} \u00b5s`;
-      c.font = `700 ${TL.font * 0.95}px ${FONT}`;
-      const lw = c.measureText(label).width;
-      // put the label beside the arrow, on the side away from Mic 1's line
-      let lx = dir > 0 ? Math.max(xe, xr) + TL.font * 0.6 : Math.min(xe, xr) - TL.font * 0.6 - lw;
-      if (lx < x0) lx = Math.max(xe, xr) + TL.font * 0.6;
-      if (lx + lw > x1) lx = Math.min(xe, xr) - TL.font * 0.6 - lw;
-      c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.lineWidth = 4 * u; c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineJoin = 'round';
-      c.strokeText(label, lx, ya);
-      c.fillText(label, lx, ya);
-    }
-  }
-
   // sweeping cursor during the slow-motion shot
   if (running && shot) {
-    const x = tx(Math.min(simTime, T_MAX));
-    c.strokeStyle = COLOR.accent; c.lineWidth = 2 * u;
+    const x = tx(tNow);
+    c.strokeStyle = COLOR.slate; c.lineWidth = 1.5 * u;
+    c.setLineDash([4 * u, 3 * u]);
     c.beginPath(); c.moveTo(x, y0 - TL.font * 0.3); c.lineTo(x, y1); c.stroke();
+    c.setLineDash([]);
   }
 }
 
@@ -777,7 +818,7 @@ function setPadStatus(on) {
   const pill = document.getElementById('pad-status');
   pill.className = 'pill ' + (on ? 'pill-on' : 'pill-off');
   document.getElementById('pad-status-text').textContent =
-    on ? 'Controller connected' : 'Press A on the controller to connect';
+    on ? 'Controller connected' : 'Press any button on the controller to connect';
 }
 
 // Rumble. Xbox controllers also have motors in the triggers; when the browser
@@ -831,7 +872,8 @@ function pollPad(dt) {
   if (down(BTN.DOWN)) vy -= FINE_SPEED;
   moveCrosshair(vx * dt, vy * dt);
 
-  if (pressed(BTN.A) || pressed(BTN.RT)) fireAt(crosshair.x, crosshair.y);
+  if (pressed(BTN.RT)) fireAt(crosshair.x, crosshair.y);
+  if (pressed(BTN.A)) toggleTiming();
   if (pressed(BTN.B)) clearSim();
   if (pressed(BTN.X)) toggleHardware();
   if (pressed(BTN.LB)) cycleJitter();

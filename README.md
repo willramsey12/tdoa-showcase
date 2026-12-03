@@ -24,7 +24,7 @@ This is the booth version of the [projectile TDOA simulator](https://github.com/
 
 1. **Pair the controller.** On the Mac, open System Settings → Bluetooth. Hold the pair button on top of the controller until the Xbox logo flashes fast, then click Connect.
 2. Open `index.html` in Chrome.
-3. Press **A** once. The badge in the top right turns navy and says "Controller connected".
+3. Press any button on the controller once. The badge in the top right turns navy and says "Controller connected".
 4. Press **F** for full screen.
 
 No internet connection is needed.
@@ -33,13 +33,14 @@ No internet connection is needed.
 |---|---|
 | Left stick | Aim (push farther to move faster) |
 | D-pad | Fine aim |
-| A or right trigger | Fire (the controller rumbles) |
+| Right trigger (RT) | Fire (the controller rumbles) |
+| A | Show/hide the timing graph |
 | B | Clear |
 | X | Hardware timing on/off (0.5 µs timer + jitter) |
 | LB | Cycle jitter: 0 → 0.5 → 1 → 2 → 5 → 10 µs (turns hardware timing on) |
 | Y | Sensitivity heatmap on/off |
 | Mouse | Click on the grid to fire |
-| Keyboard | Arrows aim (hold Shift for fine aim), Space fires, Esc clears, **H** hardware timing, **J** jitter, **M** heatmap, **T** timing strip, **F** full screen, **D** diagnostics, **R** test rumble |
+| Keyboard | Arrows aim (hold Shift for fine aim), Space fires, Esc clears, **H** hardware timing, **J** jitter, **M** heatmap, **T** timing graph, **F** full screen, **D** diagnostics, **R** test rumble |
 
 ### If the controller doesn't rumble
 Press **D** to open the diagnostics panel, then press **R** on the keyboard and read the **last rumble** line.
@@ -53,7 +54,7 @@ Press **D** to open the diagnostics panel, then press **R** on the keyboard and 
 
 **Sensitivity heatmap (Y).** For every point in the frame, the heatmap shows how much timing error each mic can have (worst case over every ± combination) before the solution can miss by more than 3 mm. It uses a linearized TDoA Jacobian. The colors match the poster's MATLAB plots: dark blue means a small margin (sensitive), and yellow means a large margin. For this layout the margin ranges from about 1 µs at the far corners to about 6 µs.
 
-**Timing diagram (below the map).** Each mic's row shows its N-wave and the comparator's rising edge (the captured time). Once all four arrive, arrows show Δt₂₁, Δt₃₁ and Δt₄₁ relative to Mic 1. In hardware timing mode, the edges are the measured times.
+**Timing graph (below the map, A toggles it).** Each mic's row records like an oscilloscope as the shot plays. The N-wave shape (in red) is traced from a real 5.56 mm recording: sharp rise, linear fall through zero, trough, then recompression. A navy line marks the comparator's rising edge, which is the time the timer captures. In hardware timing mode, the edges are the measured times. The Δt values are listed in the side panel.
 
 ## How the solver works
 
